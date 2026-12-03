@@ -1967,6 +1967,34 @@ def _parse_chip_info(text: str) -> dict:
     return info
 
 
+
+def _multipart_parts(raw_parts):
+    """Yield (header bytes, content bytes) for each part of a multipart/form-data
+    body already split on its `--boundary` delimiter.
+
+    Only the framing is removed: the CRLF that follows a delimiter and the CRLF
+    that precedes the next one. The content is otherwise byte-exact — a firmware
+    image may end in 0x20 or 0x0A, and stripping whitespace from it once truncated
+    the image's appended SHA-256 so that the flashed part refused to boot."""
+    for part in raw_parts:
+        if part[:2] == b"\r\n":
+            part = part[2:]
+        elif part[:1] == b"\n":
+            part = part[1:]
+        if part.strip() in (b"", b"--"):        # preamble / closing delimiter
+            continue
+        if b"\r\n\r\n" in part:
+            header_section, content = part.split(b"\r\n\r\n", 1)
+        elif b"\n\n" in part:
+            header_section, content = part.split(b"\n\n", 1)
+        else:
+            continue
+        if content.endswith(b"\r\n"):
+            content = content[:-2]
+        elif content.endswith(b"\n"):
+            content = content[:-1]
+        yield header_section, content
+
 def flash_device(slot: dict, files: dict, esptool_args: list[str],
                  timeout_s: float = 300.0) -> dict:
     """Flash a device on *slot* via esptool.
@@ -3550,18 +3578,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None, None
         body = self.rfile.read(length)
         fields, files = {}, []
-        for part in body.split(b"--" + boundary.encode()):
-            part = part.strip()
-            if not part or part == b"--":
-                continue
-            if b"\r\n\r\n" in part:
-                header_section, content = part.split(b"\r\n\r\n", 1)
-            elif b"\n\n" in part:
-                header_section, content = part.split(b"\n\n", 1)
-            else:
-                continue
-            if content.endswith(b"\r\n"):
-                content = content[:-2]
+        for header_section, content in _multipart_parts(body.split(b"--" + boundary.encode())):
             headers_text = header_section.decode("utf-8", errors="replace")
             name = filename = None
             for token in headers_text.replace("\r", "").split("\n"):
@@ -4084,19 +4101,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         project = None
         file_data = None
         file_name = None
-        for part in parts_raw:
-            part = part.strip()
-            if not part or part == b"--":
-                continue
-            if b"\r\n\r\n" in part:
-                header_section, content = part.split(b"\r\n\r\n", 1)
-            elif b"\n\n" in part:
-                header_section, content = part.split(b"\n\n", 1)
-            else:
-                continue
+        for header_section, content in _multipart_parts(parts_raw):
             headers_text = header_section.decode("utf-8", errors="replace")
-            if content.endswith(b"\r\n"):
-                content = content[:-2]
             if 'name="project"' in headers_text:
                 project = content.decode("utf-8").strip()
             elif 'name="file"' in headers_text:
@@ -4165,19 +4171,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         offset_files: list[tuple[str, str]] = []
         flash_args_text: str | None = None
 
-        for part in parts_raw:
-            part = part.strip()
-            if not part or part == b"--":
-                continue
-            if b"\r\n\r\n" in part:
-                header_section, content = part.split(b"\r\n\r\n", 1)
-            elif b"\n\n" in part:
-                header_section, content = part.split(b"\n\n", 1)
-            else:
-                continue
+        for header_section, content in _multipart_parts(parts_raw):
             headers_text = header_section.decode("utf-8", errors="replace")
-            if content.endswith(b"\r\n"):
-                content = content[:-2]
             name = None
             filename = None
             for h in headers_text.split("\n"):
@@ -4434,18 +4429,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         fields: dict[str, str] = {}
         firmware: bytes | None = None
-        for part in parts_raw:
-            part = part.strip()
-            if not part or part == b"--":
-                continue
-            if b"\r\n\r\n" in part:
-                header_section, content = part.split(b"\r\n\r\n", 1)
-            elif b"\n\n" in part:
-                header_section, content = part.split(b"\n\n", 1)
-            else:
-                continue
-            if content.endswith(b"\r\n"):
-                content = content[:-2]
+        for header_section, content in _multipart_parts(parts_raw):
             headers_text = header_section.decode("utf-8", errors="replace")
             name = None
             is_file = False

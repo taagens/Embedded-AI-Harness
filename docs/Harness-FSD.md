@@ -649,6 +649,12 @@ debug session is active** on the slot (stop debug first).
 | `bin@0x1000`, `bin@0x8000`, … | file | One file part per flash image. The part name is **`bin@` followed by the hex offset**; a part named with the bare offset is stored but never flashed |
 | `flash_args` | file | ESP-IDF's `build/flash_args`. Offsets then come from it, and each image's part name must equal its basename |
 
+Every file part is stored byte-exact: only the multipart framing (the CRLF after
+each delimiter and before the next) is removed, never whitespace inside the data.
+An image ending in `0x20` or `0x0A` must reach esptool unchanged — a stripped last
+byte breaks the appended SHA-256 and the part does not boot. The same parser serves
+`/api/firmware/upload` and `/api/ota`; host test `pytest/host/test_multipart_binary.py`.
+
 Standard ESP32 (Arduino) layout: `0x1000` bootloader, `0x8000` partitions,
 `0xe000` boot_app0, `0x10000` firmware. On C3/S3/C6/H2 the bootloader is at
 `0x0`, and an ESP-IDF project has no `boot_app0`.
@@ -4149,6 +4155,13 @@ Verified with Claude Code
 ---
 
 ## Changelog
+
+### 2026-12-03 — Multipart uploads byte-exact
+
+- `/api/flash`, `/api/firmware/upload` and `/api/ota` stripped whitespace from each
+  multipart part, so an image ending in 0x20/0x0A lost bytes: esptool padded 0xFF,
+  the appended SHA-256 failed and the part did not boot ("Image hash failed", seen on
+  an ESP32-C6 image). One parser now removes only the framing CRLF (§6.7.1).
 
 ### 2026-03-28 — Flash architecture, auto-detection, test progress
 
